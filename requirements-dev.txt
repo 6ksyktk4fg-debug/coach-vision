@@ -1,0 +1,4 @@
+# Dépendances de développement (tests, lint) — pas nécessaires en production.
+-r requirements.txt
+httpx
+pytest

@@ -1,0 +1,450 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<script>
+  // URLs relatives : la page doit être servie sous un chemin finissant par « / ».
+  (function () {
+    var p = location.pathname;
+    if (!/\/$/.test(p) && !/\.[a-z0-9]+$/i.test(p)) location.replace(p + "/" + location.search + location.hash);
+  })();
+</script>
+<title>Coach Vision</title>
+<meta name="description" content="Compteur de pompes par caméra, 100 % dans le navigateur.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Coach Vision">
+<meta name="theme-color" content="#0b0d10">
+<meta name="format-detection" content="telephone=no">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="manifest" href="static/manifest.json">
+<style>
+  :root {
+    --bg: #0b0d10;
+    --panel: #151920;
+    --panel-2: #1d232c;
+    --line: #2a313c;
+    --text: #f4f6f8;
+    --muted: #9aa6b4;
+    --accent: #3ddc84;
+    --accent-ink: #04140a;
+    --warn: #ffb020;
+    --danger: #ff5a5f;
+    --info: #5cc8ff;
+    --safe-t: env(safe-area-inset-top, 0px);
+    --safe-b: env(safe-area-inset-bottom, 0px);
+    --safe-l: env(safe-area-inset-left, 0px);
+    --safe-r: env(safe-area-inset-right, 0px);
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", system-ui, "Segoe UI", Roboto, sans-serif;
+    font-size: 20px; line-height: 1.3;
+    -webkit-user-select: none; user-select: none;
+    -webkit-text-size-adjust: 100%;
+  }
+  button {
+    font: inherit; color: inherit; border: 0; cursor: pointer;
+    min-height: 64px; min-width: 64px; border-radius: 18px;
+    background: var(--panel-2); padding: 0 20px; font-weight: 700; letter-spacing: .01em;
+    touch-action: manipulation;
+  }
+  button:active { transform: scale(.97); }
+  button:disabled { opacity: .4; }
+  button.primary { background: var(--accent); color: var(--accent-ink); }
+  button.ghost { background: transparent; border: 2px solid var(--line); }
+  button.danger { background: #3a1416; color: #ffb3b5; }
+  button:focus-visible, select:focus-visible { outline: 3px solid var(--info); outline-offset: 2px; }
+  .view { display: none; }
+  body[data-view="prep"] #view-prep,
+  body[data-view="test"] #view-test,
+  body[data-view="session"] #view-session,
+  body[data-view="rest"] #view-rest,
+  body[data-view="results"] #view-results,
+  body[data-view="today"] #view-today { display: flex; }
+  body[data-view="session"], body[data-view="test"], body[data-view="rest"] { overflow: hidden; position: fixed; inset: 0; touch-action: none; }
+
+  /* ---------- bandeau ---------- */
+  #banner {
+    position: fixed; z-index: 50; left: 12px; right: 12px; top: calc(12px + var(--safe-t));
+    padding: 16px 18px; border-radius: 16px; background: #3a1416; color: #ffd6d7;
+    font-size: 19px; font-weight: 600; display: none; gap: 12px; align-items: center;
+    box-shadow: 0 8px 24px rgba(0,0,0,.5);
+  }
+  #banner.show { display: flex; }
+  #banner.info { background: #10283a; color: #cfeeff; }
+  #banner span { flex: 1; }
+  #banner button { min-height: 48px; min-width: 48px; padding: 0 12px; background: rgba(255,255,255,.08); }
+  #cdn-badge {
+    position: fixed; z-index: 40; right: calc(10px + var(--safe-r)); bottom: calc(8px + var(--safe-b));
+    font-size: 13px; color: var(--muted); background: rgba(0,0,0,.55); padding: 4px 10px; border-radius: 999px; display: none;
+  }
+  #cdn-badge.show { display: block; }
+
+  /* ---------- scène caméra ---------- */
+  #stage { position: fixed; inset: 0; background: #000; display: none; }
+  body[data-view="session"] #stage, body[data-view="test"] #stage { display: block; }
+  #video, #overlay { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #video { object-fit: cover; }
+  #stage.mirror #video, #stage.mirror #overlay { transform: scaleX(-1); }
+  #stage::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(0,0,0,.55) 0%, rgba(0,0,0,.1) 30%, rgba(0,0,0,.1) 60%, rgba(0,0,0,.7) 100%); pointer-events: none; }
+
+  /* ---------- PREP ---------- */
+  #view-prep {
+    flex-direction: column; gap: 18px; min-height: 100%;
+    padding: calc(24px + var(--safe-t)) calc(20px + var(--safe-r)) calc(28px + var(--safe-b)) calc(20px + var(--safe-l));
+    max-width: 640px; margin: 0 auto;
+  }
+  h1 { font-size: 40px; margin: 0; letter-spacing: -.02em; }
+  .sub { color: var(--muted); margin: 4px 0 0; font-size: 19px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 22px; padding: 18px; display: flex; flex-direction: column; gap: 14px; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; }
+  .row label, .label { font-size: 21px; font-weight: 600; }
+  .stepper { display: flex; align-items: center; gap: 8px; }
+  .stepper output { min-width: 76px; text-align: center; font-size: 32px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .stepper button { font-size: 30px; padding: 0; width: 64px; }
+  .segmented { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .segmented button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
+  select {
+    font: inherit; color: var(--text); background: var(--panel-2); border: 1px solid var(--line);
+    min-height: 64px; border-radius: 18px; padding: 0 16px; width: 100%;
+  }
+  .stepper input {
+    width: 104px; min-height: 64px; text-align: center; font: inherit; font-size: 30px; font-weight: 800;
+    color: var(--text); background: transparent; border: 1px solid var(--line); border-radius: 14px;
+    font-variant-numeric: tabular-nums; -webkit-user-select: text; user-select: text;
+  }
+  .unit { color: var(--muted); font-size: 18px; margin-left: -2px; }
+  .field { display: flex; flex-direction: column; gap: 8px; }
+  .chip-ex { display: inline-flex; align-items: center; min-height: 64px; padding: 0 18px; border-radius: 18px; background: var(--accent); color: var(--accent-ink); font-weight: 800; }
+  .actions { display: grid; gap: 12px; }
+  #btn-start { font-size: 26px; min-height: 80px; }
+  .hint { color: var(--muted); font-size: 17px; margin: 0; }
+  #auth-note { display: none; }
+  #auth-note.show { display: block; }
+
+  /* ---------- TEST POSITION ---------- */
+  #view-test {
+    position: fixed; inset: 0; z-index: 5; flex-direction: column; justify-content: space-between;
+    padding: calc(20px + var(--safe-t)) calc(20px + var(--safe-r)) calc(20px + var(--safe-b)) calc(20px + var(--safe-l));
+  }
+  .lights { display: grid; gap: 12px; }
+  .light { display: flex; align-items: center; gap: 14px; background: rgba(0,0,0,.6); border-radius: 18px; padding: 14px 18px; font-size: 24px; font-weight: 700; }
+  .light i { width: 34px; height: 34px; border-radius: 50%; background: var(--danger); box-shadow: 0 0 18px var(--danger); flex: none; }
+  .light.ok i { background: var(--accent); box-shadow: 0 0 18px var(--accent); }
+  .light.optional i { background: var(--muted); box-shadow: none; }
+  .light.optional.ok i { background: var(--info); box-shadow: 0 0 14px var(--info); }
+  .light.optional span::after { content: " (info)"; color: var(--muted); font-weight: 600; font-size: 18px; }
+  #test-msg { font-size: 26px; font-weight: 800; text-align: center; background: rgba(0,0,0,.6); border-radius: 18px; padding: 14px; }
+
+  /* ---------- SÉANCE ---------- */
+  #view-session {
+    position: fixed; inset: 0; z-index: 5; flex-direction: column;
+    padding: calc(12px + var(--safe-t)) calc(14px + var(--safe-r)) calc(14px + var(--safe-b)) calc(14px + var(--safe-l));
+    gap: 10px;
+  }
+  .s-top { display: flex; align-items: center; gap: 10px; }
+  #s-set { flex: 1; font-size: 26px; font-weight: 800; background: rgba(0,0,0,.6); border-radius: 16px; padding: 14px 16px; white-space: nowrap; }
+  #s-state { text-align: center; font-size: min(9vmin, 44px); font-weight: 900; padding: 8px 22px; border-radius: 16px; background: rgba(0,0,0,.6); text-transform: uppercase; letter-spacing: .04em; margin-bottom: 6px; }
+  #s-state[data-tone="go"] { color: var(--accent); }
+  #s-state[data-tone="warn"] { color: var(--warn); }
+  #s-state[data-tone="bad"] { color: var(--danger); }
+  .s-top button { background: rgba(0,0,0,.6); font-size: 26px; padding: 0; width: 64px; }
+  .s-main { flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; min-height: 0; }
+  #s-count {
+    font-size: min(34vmin, 28vh); font-weight: 900; line-height: .95; font-variant-numeric: tabular-nums;
+    text-shadow: 0 4px 30px rgba(0,0,0,.9), 0 0 2px #000; letter-spacing: -.03em; white-space: nowrap;
+  }
+  #s-count small { font-size: .42em; color: #d8dee6; font-weight: 800; }
+  #s-count.bump { animation: bump .25s ease-out; }
+  @keyframes bump { 0% { transform: scale(1.12); color: var(--accent); } 100% { transform: scale(1); } }
+  #s-msg { min-height: 1.3em; font-size: 26px; font-weight: 800; text-align: center; color: var(--warn); text-shadow: 0 2px 12px #000; }
+  .progress { height: 14px; border-radius: 999px; background: rgba(255,255,255,.18); overflow: hidden; width: 100%; }
+  .progress > div { height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+  .s-side { display: flex; flex-direction: column; gap: 10px; }
+  .s-controls { display: grid; grid-template-columns: 1fr 1.4fr 1fr; gap: 10px; }
+  .s-controls button { font-size: 28px; min-height: 76px; background: rgba(21,25,32,.88); }
+  #btn-pause { background: rgba(255,255,255,.92); color: #000; }
+  #btn-pause.paused { background: var(--accent); color: var(--accent-ink); }
+  #btn-endset { width: 100%; font-size: 22px; background: rgba(21,25,32,.88); }
+  #countdown {
+    position: fixed; inset: 0; z-index: 8; display: none; align-items: center; justify-content: center; flex-direction: column;
+    background: rgba(0,0,0,.55); font-weight: 900; text-align: center; pointer-events: none;
+  }
+  #countdown.show { display: flex; }
+  #countdown b { font-size: min(50vmin, 45vh); line-height: 1; }
+  #countdown span { font-size: 34px; }
+  #pause-panel { display: none; position: fixed; inset: 0; z-index: 9; background: rgba(0,0,0,.78); flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 24px; }
+  #pause-panel.show { display: flex; }
+  #pause-panel h2 { font-size: 44px; margin: 0; }
+  #pause-panel button { width: min(420px, 100%); font-size: 24px; }
+  @media (orientation: landscape) and (max-height: 520px) {
+    #view-session { display: none; }
+    body[data-view="session"] #view-session { display: grid; grid-template-columns: 1fr minmax(240px, 34%); grid-template-rows: auto 1fr auto; column-gap: 14px; }
+    .s-top { grid-column: 1 / 3; }
+    .s-main { grid-column: 1; grid-row: 2 / 4; }
+    .s-side { grid-column: 2; grid-row: 2 / 4; display: flex; flex-direction: column; justify-content: flex-end; gap: 10px; }
+    #s-count { font-size: min(44vh, 26vw); }
+    .s-controls button { min-height: 64px; }
+  }
+
+  /* ---------- RÉCUP ---------- */
+  #view-rest {
+    position: fixed; inset: 0; flex-direction: column; align-items: center; justify-content: center; gap: 18px; text-align: center;
+    padding: calc(20px + var(--safe-t)) calc(20px + var(--safe-r)) calc(20px + var(--safe-b)) calc(20px + var(--safe-l));
+  }
+  #view-rest h2 { font-size: 40px; margin: 0; }
+  #r-done { font-size: 26px; color: var(--muted); margin: 0; }
+  #r-done b { color: var(--text); }
+  .ring { position: relative; width: min(62vmin, 300px); height: min(62vmin, 300px); flex: none; }
+  .ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+  .ring circle { fill: none; stroke-width: 14; }
+  .ring .track { stroke: var(--panel-2); }
+  .ring .bar { stroke: var(--accent); stroke-linecap: round; transition: stroke-dashoffset .25s linear; }
+  .ring b { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: min(22vmin, 104px); font-variant-numeric: tabular-nums; }
+  .rest-actions { display: grid; gap: 12px; width: min(460px, 100%); }
+  .rest-actions .split { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  @media (orientation: landscape) and (max-height: 520px) {
+    body[data-view="rest"] #view-rest { flex-direction: row; flex-wrap: wrap; gap: 14px 28px; }
+    #view-rest h2 { font-size: 30px; width: 100%; }
+    #r-done { display: none; }
+    .ring { width: 56vh; height: 56vh; }
+  }
+
+  /* ---------- RÉSULTATS ---------- */
+  #view-results {
+    flex-direction: column; gap: 18px; min-height: 100%;
+    padding: calc(24px + var(--safe-t)) calc(20px + var(--safe-r)) calc(28px + var(--safe-b)) calc(20px + var(--safe-l));
+    max-width: 640px; margin: 0 auto;
+  }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .stat { background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 14px 16px; }
+  .stat .k { color: var(--muted); font-size: 16px; }
+  .stat .v { font-size: 30px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .stat.wide { grid-column: 1 / 3; }
+  #res-sync[data-state="ok"] { color: var(--accent); }
+  #res-sync[data-state="pending"] { color: var(--warn); }
+  table { width: 100%; border-collapse: collapse; font-size: 18px; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 10px 6px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 600; font-size: 15px; }
+  #history li { padding: 10px 0; border-bottom: 1px solid var(--line); list-style: none; color: var(--muted); font-size: 18px; }
+  #history { padding: 0; margin: 0; }
+  #history b { color: var(--text); }
+  .kcal-help { color: var(--muted); font-size: 15px; margin: 4px 0 0; }
+  .results-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+
+  /* ---------- AUJOURD'HUI ---------- */
+  #view-today {
+    flex-direction: column; gap: 16px; min-height: 100%;
+    padding: calc(24px + var(--safe-t)) calc(20px + var(--safe-r)) calc(28px + var(--safe-b)) calc(20px + var(--safe-l));
+    max-width: 640px; margin: 0 auto;
+  }
+  .today-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .today-head h1 { font-size: 34px; }
+  .today-head button { flex: none; }
+  .totals { display: grid; gap: 8px; }
+  .total-row { display: flex; justify-content: space-between; gap: 12px; font-size: 20px; font-variant-numeric: tabular-nums; }
+  .total-row b { font-size: 24px; }
+  .total-kcal { border-top: 1px solid var(--line); padding-top: 10px; font-weight: 800; }
+  .total-kcal b { color: var(--accent); font-size: 30px; }
+  #today-list { display: grid; gap: 12px; padding: 0; margin: 0; list-style: none; }
+  .entry { background: var(--panel); border: 1px solid var(--line); border-radius: 20px; padding: 14px; display: grid; gap: 12px; }
+  .entry-info { display: grid; grid-template-columns: auto 1fr auto; align-items: baseline; gap: 4px 12px; }
+  .entry-time { color: var(--muted); font-size: 18px; font-variant-numeric: tabular-nums; }
+  .entry-label { font-weight: 700; font-size: 19px; }
+  .entry-reps { font-size: 30px; font-weight: 900; font-variant-numeric: tabular-nums; text-align: right; }
+  .entry-reps small { font-size: 16px; color: var(--muted); font-weight: 600; }
+  .entry-meta { grid-column: 2 / 4; color: var(--muted); font-size: 16px; display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  .badge { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 14px; font-weight: 700; background: #3a2a08; color: var(--warn); }
+  .badge.local { background: var(--panel-2); color: var(--muted); }
+  .entry-actions { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
+  .entry-actions button { font-size: 26px; }
+  .entry-actions button.confirm { background: var(--danger); color: #fff; font-size: 19px; }
+  .entry.busy { opacity: .55; pointer-events: none; }
+  #today-empty { color: var(--muted); text-align: center; padding: 24px 0; margin: 0; }
+
+  /* ---------- debug ---------- */
+  #debug {
+    position: fixed; z-index: 60; left: calc(8px + var(--safe-l)); bottom: calc(8px + var(--safe-b));
+    background: rgba(0,0,0,.78); color: #b6ffcf; font: 13px/1.35 ui-monospace, Menlo, monospace;
+    padding: 8px 10px; border-radius: 10px; white-space: pre; pointer-events: none; display: none; max-width: 70vw; overflow: hidden;
+  }
+  #debug.show { display: block; }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body data-view="prep">
+  <div id="banner" role="alert"><span id="banner-text"></span><button type="button" id="banner-close" aria-label="Fermer">✕</button></div>
+  <div id="cdn-badge">mode CDN</div>
+  <div id="debug"></div>
+
+  <div id="stage"><video id="video" playsinline muted autoplay></video><canvas id="overlay"></canvas></div>
+
+  <!-- PREP -->
+  <main id="view-prep" class="view">
+    <header>
+      <h1>Coach Vision</h1>
+      <p class="sub" id="prep-sub">Pose le téléphone au sol à 2 m, de profil. Tout le corps doit être visible.</p>
+    </header>
+
+    <section class="card">
+      <div class="field"><span class="label" id="l-ex">Exercice</span>
+        <div class="segmented" role="group" aria-labelledby="l-ex">
+          <button type="button" data-ex="pushup" aria-pressed="true">Pompes</button>
+          <button type="button" data-ex="dips" aria-pressed="false">Dips</button>
+        </div>
+      </div>
+      <div class="field"><span class="label" id="l-var">Variante</span>
+        <div class="segmented" role="group" aria-labelledby="l-var" id="variant-group">
+          <button type="button" data-variant="classic" aria-pressed="true">Classique</button>
+          <button type="button" data-variant="knee" aria-pressed="false">À genoux</button>
+        </div>
+      </div>
+      <div class="row"><label id="l-sets">Séries</label>
+        <div class="stepper" data-key="sets" data-min="1" data-max="20" data-step="1" aria-labelledby="l-sets">
+          <button type="button" data-d="-1" aria-label="Moins de séries">−</button><output id="v-sets">3</output><button type="button" data-d="1" aria-label="Plus de séries">+</button>
+        </div>
+      </div>
+      <div class="row"><label id="l-reps">Reps</label>
+        <div class="stepper" data-key="reps" data-min="1" data-max="100" data-step="1" aria-labelledby="l-reps">
+          <button type="button" data-d="-1" aria-label="Moins de répétitions">−</button><output id="v-reps">10</output><button type="button" data-d="1" aria-label="Plus de répétitions">+</button>
+        </div>
+      </div>
+      <div class="row"><label id="l-rest">Récup</label>
+        <div class="stepper" data-key="rest" data-min="0" data-max="600" data-step="15" data-suffix=" s" aria-labelledby="l-rest">
+          <button type="button" data-d="-1" aria-label="Moins de récupération">−</button><output id="v-rest">60 s</output><button type="button" data-d="1" aria-label="Plus de récupération">+</button>
+        </div>
+      </div>
+      <div class="row"><label id="l-weight" for="v-weight">Poids</label>
+        <div class="stepper" data-key="weight" data-min="30" data-max="200" data-step="0.1" data-decimals="1" aria-labelledby="l-weight">
+          <button type="button" data-d="-1" aria-label="Diminuer le poids">−</button><input id="v-weight" type="text" inputmode="decimal" autocomplete="off" enterkeyhint="done" value="70,0" aria-label="Poids en kilos"><span class="unit">kg</span><button type="button" data-d="1" aria-label="Augmenter le poids">+</button>
+        </div>
+      </div>
+      <p class="hint">Le poids sert uniquement à estimer les calories (≈).</p>
+    </section>
+
+    <section class="card">
+      <span class="label">Caméra</span>
+      <div class="segmented" role="group" aria-label="Caméra">
+        <button type="button" id="cam-back" aria-pressed="true">Arrière</button>
+        <button type="button" id="cam-front" aria-pressed="false">Avant</button>
+      </div>
+      <select id="cam-device" aria-label="Caméra précise" hidden></select>
+      <div class="actions">
+        <button type="button" id="btn-test" class="ghost">Tester la position</button>
+        <button type="button" id="btn-sound" class="ghost" aria-pressed="false">🔇 Activer le son</button>
+      </div>
+      <p class="hint" id="engine-status">Le modèle se charge au premier test (≈ 6 Mo).</p>
+    </section>
+
+    <div class="actions">
+      <button type="button" id="btn-start" class="primary">Démarrer la séance</button>
+      <button type="button" id="btn-today" class="ghost">Aujourd'hui</button>
+      <p class="hint" id="auth-note">Non connecté : tes séances restent sur ce téléphone et seront envoyées dès que tu ouvriras le lien d’accès.</p>
+      <p class="hint" id="queue-note"></p>
+    </div>
+  </main>
+
+  <!-- TEST POSITION -->
+  <section id="view-test" class="view" aria-label="Test de position">
+    <div class="lights" id="lights"></div>
+    <div id="test-msg">Mets-toi en place…</div>
+    <button type="button" id="btn-test-done" class="primary">C'est bon</button>
+  </section>
+
+  <!-- SÉANCE -->
+  <section id="view-session" class="view" aria-label="Séance">
+    <div class="s-top">
+      <div id="s-set">Série 1 / 3</div>
+      <button type="button" id="btn-mute" aria-label="Couper le son">🔊</button>
+      <button type="button" id="btn-skel" aria-label="Afficher ou masquer le squelette" aria-pressed="true">🦴</button>
+    </div>
+    <div class="s-main">
+      <div id="s-state" aria-live="polite">Prêt</div>
+      <div id="s-count" aria-live="off">0<small> / 10</small></div>
+      <div id="s-msg"></div>
+    </div>
+    <div class="s-side">
+      <div class="progress" aria-hidden="true"><div id="s-progress"></div></div>
+      <div class="s-controls">
+        <button type="button" id="btn-minus" aria-label="Retirer une répétition">−1</button>
+        <button type="button" id="btn-pause">Pause</button>
+        <button type="button" id="btn-plus" aria-label="Ajouter une répétition">+1</button>
+      </div>
+      <button type="button" id="btn-endset">Terminer la série</button>
+    </div>
+  </section>
+  <div id="countdown"><b id="cd-num"></b><span id="cd-text"></span></div>
+  <div id="pause-panel" role="dialog" aria-label="Pause">
+    <h2>Pause</h2>
+    <button type="button" id="btn-resume" class="primary">Reprendre</button>
+    <button type="button" id="btn-abort" class="danger">Terminer la séance</button>
+  </div>
+
+  <!-- RÉCUP -->
+  <section id="view-rest" class="view" aria-label="Récupération">
+    <h2>Série terminée</h2>
+    <p id="r-done"><b id="r-reps">10</b> répétitions</p>
+    <div class="ring">
+      <svg viewBox="0 0 200 200" aria-hidden="true"><circle class="track" cx="100" cy="100" r="88"/><circle class="bar" id="r-bar" cx="100" cy="100" r="88"/></svg>
+      <b id="r-sec">60</b>
+    </div>
+    <div class="rest-actions">
+      <button type="button" id="btn-next" class="primary">Démarrer la série suivante</button>
+      <div class="split">
+        <button type="button" id="btn-skip" class="ghost">Passer</button>
+        <button type="button" id="btn-finish" class="ghost">Terminer</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- RÉSULTATS -->
+  <main id="view-results" class="view">
+    <header><h1>Séance terminée</h1><p class="sub" id="res-date"></p></header>
+    <div class="stats">
+      <div class="stat wide"><div class="k">Exercice</div><div class="v" id="res-ex">Pompes · Classique</div></div>
+      <div class="stat"><div class="k">Séries</div><div class="v" id="res-sets">–</div></div>
+      <div class="stat"><div class="k">Reps totales</div><div class="v" id="res-reps">–</div></div>
+      <div class="stat"><div class="k">Durée totale</div><div class="v" id="res-dur">–</div></div>
+      <div class="stat"><div class="k">Récupération</div><div class="v" id="res-rest">–</div></div>
+      <div class="stat wide"><div class="k">Corrections manuelles</div><div class="v" id="res-corr">–</div></div>
+      <div class="stat wide"><div class="k">Calories</div><div class="v" id="res-kcal">≈ –</div>
+        <p class="kcal-help">Estimation indicative (±25 %), basée sur le poids et le nombre de répétitions.</p></div>
+      <div class="stat wide"><div class="k">Synchronisation</div><div class="v" id="res-sync" data-state="pending">en attente</div></div>
+    </div>
+    <section class="card">
+      <span class="label">Détail</span>
+      <table><thead><tr><th>Série</th><th>Reps</th><th>Durée</th><th>Récup</th><th>Corr.</th></tr></thead><tbody id="res-table"></tbody></table>
+    </section>
+    <section class="card" id="history-card" hidden>
+      <span class="label">Historique</span>
+      <ul id="history"></ul>
+    </section>
+    <div class="results-actions">
+      <button type="button" id="btn-results-today" class="ghost">Aujourd'hui</button>
+      <button type="button" id="btn-new" class="primary">Nouvelle séance</button>
+    </div>
+  </main>
+
+  <!-- AUJOURD'HUI -->
+  <main id="view-today" class="view">
+    <header class="today-head">
+      <div><h1>Aujourd'hui</h1><p class="sub" id="today-date"></p></div>
+      <button type="button" id="btn-today-back" class="ghost" aria-label="Retour">Retour</button>
+    </header>
+    <section class="card">
+      <span class="label">Total du jour</span>
+      <div class="totals" id="today-totals"></div>
+      <p class="kcal-help">Estimation indicative (±25 %), basée sur le poids et le nombre de répétitions.</p>
+    </section>
+    <ul id="today-list" aria-live="polite"></ul>
+    <p id="today-empty" hidden>Aucune séance aujourd'hui.</p>
+    <button type="button" id="btn-today-new" class="primary">Nouvelle séance</button>
+  </main>
+
+  <script type="module" src="static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,13 @@
+services:
+  coach-vision:
+    build: .
+    image: coach-vision:latest
+    container_name: coach-vision
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "127.0.0.1:8087:8080"
+    volumes:
+      - ./data:/data
+    mem_limit: 256m
+    cpus: 0.5

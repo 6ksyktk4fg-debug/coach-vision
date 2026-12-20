@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Coach Vision — autotest</title>
+<style>
+  :root { --bg: #0b0d10; --panel: #151920; --line: #2a313c; --text: #f4f6f8; --muted: #9aa6b4; --ok: #3ddc84; --ko: #ff5a5f; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 18px/1.4 -apple-system, system-ui, sans-serif; padding: 20px 16px 40px; max-width: 900px; margin: 0 auto; }
+  h1 { font-size: 30px; margin: 0 0 4px; }
+  p { color: var(--muted); margin: 0 0 16px; }
+  #summary { font-size: 26px; font-weight: 800; margin: 12px 0; }
+  .pass { color: var(--ok); } .fail { color: var(--ko); }
+  table { width: 100%; border-collapse: collapse; background: var(--panel); border-radius: 14px; overflow: hidden; }
+  th, td { padding: 10px 12px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+  th { color: var(--muted); font-size: 14px; font-weight: 600; }
+  td.res { font-weight: 800; white-space: nowrap; }
+  td.detail { color: var(--muted); font-size: 15px; font-family: ui-monospace, Menlo, monospace; }
+  button { font: inherit; font-weight: 700; min-height: 64px; padding: 0 20px; border: 0; border-radius: 16px; background: #3ddc84; color: #04140a; }
+  #diag { display: none; margin-top: 28px; gap: 14px; flex-direction: column; }
+  #diag.show { display: flex; }
+  #diag-wrap { position: relative; width: 100%; aspect-ratio: 4 / 3; background: #000; border-radius: 14px; overflow: hidden; }
+  #diag-wrap video, #diag-wrap canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+  .m { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 10px 14px; }
+  .m .k { color: var(--muted); font-size: 14px; } .m .v { font-size: 26px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  #events { background: var(--panel); border-radius: 14px; padding: 12px 14px; font: 14px/1.5 ui-monospace, Menlo, monospace; color: #b6ffcf; min-height: 120px; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+  <h1>Autotest du moteur</h1>
+  <p>Scénarios 1 à 9 exécutés dans ce navigateur (séquences d'angles simulées, sans caméra). Le scénario 10 (idempotence API) se vérifie côté serveur.</p>
+  <div id="summary">…</div>
+  <table>
+    <thead><tr><th>#</th><th>Scénario</th><th>Résultat</th><th>Détail</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+
+  <section id="diag">
+    <h1>Diagnostic caméra</h1>
+    <p>Activé par <code>?debug=1</code>. Rien n'est envoyé au serveur.</p>
+    <button type="button" id="start">Démarrer la caméra</button>
+    <div id="diag-wrap"><video id="v" playsinline muted autoplay></video><canvas id="c"></canvas></div>
+    <div class="grid">
+      <div class="m"><div class="k">Angle (lissé)</div><div class="v" id="d-angle">–</div></div>
+      <div class="m"><div class="k">État</div><div class="v" id="d-state">–</div></div>
+      <div class="m"><div class="k">Visibilité bras</div><div class="v" id="d-vis">–</div></div>
+      <div class="m"><div class="k">Qualité</div><div class="v" id="d-quality">–</div></div>
+      <div class="m"><div class="k">ms / frame</div><div class="v" id="d-ms">–</div></div>
+      <div class="m"><div class="k">Répétitions</div><div class="v" id="d-reps">0</div></div>
+      <div class="m"><div class="k">Moteur</div><div class="v" id="d-engine">–</div></div>
+    </div>
+    <div id="events"></div>
+  </section>
+
+<script type="module">
+  import { SCENARIOS } from "./scenarios.mjs";
+  import { PushupDetector, vis } from "./detector.mjs";
+
+  const rows = document.getElementById("rows");
+  let passed = 0;
+  for (const sc of SCENARIOS) {
+    let res;
+    try { res = sc.run(); } catch (e) { res = { pass: false, detail: String(e) }; }
+    if (res.pass) passed++;
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td>${sc.id}</td><td></td><td class="res ${res.pass ? "pass" : "fail"}">${res.pass ? "PASS" : "FAIL"}</td><td class="detail"></td>`;
+    tr.children[1].textContent = sc.name;
+    tr.children[3].textContent = res.detail;
+    rows.append(tr);
+  }
+  const sum = document.getElementById("summary");
+  sum.textContent = `${passed} / ${SCENARIOS.length} PASS`;
+  sum.className = passed === SCENARIOS.length ? "pass" : "fail";
+
+  if (new URLSearchParams(location.search).get("debug") === "1") {
+    document.getElementById("diag").classList.add("show");
+    document.getElementById("start").addEventListener("click", startDiag, { once: true });
+  }
+
+  async function startDiag() {
+    const { createPoseLandmarker, startCamera, SKELETON } = await import("./pose.js");
+    const $ = (id) => document.getElementById(id);
+    const video = $("v"), canvas = $("c"), ctx = canvas.getContext("2d");
+    const events = [];
+    const log = (t) => { events.unshift(t); events.splice(12); $("events").textContent = events.join("\n"); };
+    try {
+      await startCamera(video, { facing: "environment" });
+    } catch (e) { log(`caméra : ${e.name || e.message}`); return; }
+    log("caméra ok, chargement du modèle…");
+    let eng;
+    try { eng = await createPoseLandmarker(); } catch (e) { log(`modèle : ${e.message}`); return; }
+    $("d-engine").textContent = `${eng.delegate} / ${eng.mode}`;
+    log(`modèle prêt en ${eng.loadMs} ms (${eng.delegate}, ${eng.mode})`);
+    const det = new PushupDetector({ aspect: video.videoWidth / video.videoHeight });
+    det.onEvent((e) => log(`${(e.ts / 1000).toFixed(2)}s ${e.type}${e.n ? " #" + e.n : ""}${e.duration_ms ? " " + e.duration_ms + " ms" : ""}${e.gap_ms ? " " + e.gap_ms + " ms" : ""}`));
+    let last = -1, ms = 0;
+    const loop = () => {
+      requestAnimationFrame(loop);
+      if (video.readyState < 2 || video.currentTime === last) return;
+      last = video.currentTime;
+      const t = performance.now();
+      const r = eng.landmarker.detectForVideo(video, t);
+      ms = ms ? ms * 0.9 + (performance.now() - t) * 0.1 : performance.now() - t;
+      const lms = r.landmarks && r.landmarks[0];
+      const out = det.processFrame(lms || null, t);
+      $("d-angle").textContent = out.angle == null ? "–" : `${out.angle.toFixed(0)}°`;
+      $("d-state").textContent = out.state;
+      $("d-vis").textContent = out.visibility == null ? "–" : out.visibility.toFixed(2);
+      $("d-quality").textContent = out.quality;
+      $("d-ms").textContent = ms.toFixed(1);
+      $("d-reps").textContent = det.reps;
+      canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      if (!lms) return;
+      ctx.lineWidth = 5; ctx.strokeStyle = "#3ddc84";
+      for (const [a, b] of SKELETON) {
+        if (vis(lms[a]) < 0.5 || vis(lms[b]) < 0.5) continue;
+        ctx.beginPath();
+        ctx.moveTo(lms[a].x * canvas.width, lms[a].y * canvas.height);
+        ctx.lineTo(lms[b].x * canvas.width, lms[b].y * canvas.height);
+        ctx.stroke();
+      }
+    };
+    loop();
+  }
+</script>
+</body>
+</html>

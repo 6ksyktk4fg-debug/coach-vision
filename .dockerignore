@@ -1,0 +1,23 @@
+# Secrets et configuration locale — ne jamais embarquer dans l'image
+.env
+.env.*
+!.env.example
+
+# Données locales (base SQLite)
+data/
+*.db
+*.sqlite
+
+# Git, tests et artefacts de développement
+.git
+.github
+tests/
+__pycache__/
+*.pyc
+.venv/
+venv/
+.ruff_cache/
+.pytest_cache/
+node_modules/
+.idea/
+.vscode/
